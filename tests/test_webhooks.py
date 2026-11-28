@@ -86,6 +86,23 @@ class WebhookTests(unittest.TestCase):
             schedule(env, runner=runner)
         self.assertEqual(requests, ["https://one.invalid", "https://three.invalid"])
 
+    def test_failed_cron_and_repeated_reconciliation_do_not_block_or_replay_startup(self):
+        env = {"WEBHOOK_URL": "https://example.invalid", "WEBHOOK_INIT": "true"}
+        requests = []
+        def runner(argv, **kwargs):
+            if argv[0] == "curl":
+                requests.append(argv[-1])
+                return subprocess.CompletedProcess(argv, 0, '{"delivered":true}', "")
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        output = io.StringIO()
+        def invoke(mode):
+            return main([mode], environ=env, runner=runner, stdout=output, stderr=io.StringIO())
+        self.assertEqual(invoke("cron"), 2)
+        self.assertEqual(invoke("init-webhooks"), 0)
+        self.assertEqual(invoke("cron"), 2)
+        self.assertEqual(requests, ["https://example.invalid"])
+        self.assertIn("WEBHOOK_URL: endpoint delivered=true", output.getvalue())
+
     def test_auth_is_optional_and_check_output_is_delivered_once(self):
         response = "✅ OpenClaw version 2026.9.4 is actual\n✅ Hermes version 0.21.2 is actual\n"
         env = {"WEBHOOK_URL": "https://example.invalid/webhook?--check",

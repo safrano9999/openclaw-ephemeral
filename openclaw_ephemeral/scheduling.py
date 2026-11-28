@@ -57,6 +57,7 @@ def dispatch_webhook(
     environ: Mapping[str, str],
     *,
     runner: Callable[..., Any] = subprocess.run,
+    report: Callable[[str], None] | None = None,
 ) -> str:
     """POST once; endpoints that own delivery return their own acknowledgement."""
     config = ("header = " + json.dumps(f"Authorization: Bearer {hook.bearer}") + "\n"
@@ -78,6 +79,10 @@ def dispatch_webhook(
     # Existing module hooks send their own reports, including conditional delivery.
     # Their acknowledgement must never produce a duplicate Telegram message.
     if isinstance(payload, dict) and "delivered" in payload:
+        if report:
+            outcome = payload["delivered"]
+            status = f"delivered={str(outcome).lower()}" if isinstance(outcome, bool) else "acknowledged"
+            report(f"{hook.key}: endpoint {status}")
         return ""
     target = clean(environ.get("OPENCLAW_TELEGRAM_CHAT_ID"))
     if text and target:
@@ -87,13 +92,17 @@ def dispatch_webhook(
                    capture_output=True, text=True, check=True, timeout=90, env=dict(environ))
         except (OSError, subprocess.SubprocessError) as exc:
             raise ConfigurationError(f"{hook.key}: Telegram delivery failed") from exc
+        if report:
+            report(f"{hook.key}: Telegram send succeeded")
+    elif report:
+        report(f"{hook.key}: HTTP request succeeded")
     return text
 
 
 CRON_TIMEZONE = "Europe/Vienna"
 CRON_NAME_PREFIX = "openclaw-ephemeral-webhook-"
 LEGACY_CRON_NAME_PREFIX = "openclaw-ephemeral-repositories-"
-CRON_CLI_TIMEOUT_SECONDS = 30
+CRON_CLI_TIMEOUT_SECONDS = 120
 CRON_COMMAND_TIMEOUT_SECONDS = 3_600
 TIME_SPEC = re.compile(
     r"^(?:(?:CET|CEST|Europe/Vienna)\s+)?"
@@ -214,6 +223,11 @@ def ephemeral_command() -> list[str]:
     return ["/usr/local/bin/openclaw-ephemeral.py"]
 
 
+def _cron_cli_timeout(environ: Mapping[str, str]) -> int:
+    return integer(environ, "OPENCLAW_CRON_CLI_TIMEOUT_SECONDS",
+                   default=CRON_CLI_TIMEOUT_SECONDS, maximum=2_147_483)
+
+
 def _gateway_auth(environ: Mapping[str, str]) -> list[str]:
     port = integer(
         environ,
@@ -221,7 +235,8 @@ def _gateway_auth(environ: Mapping[str, str]) -> list[str]:
         default=18_789,
         maximum=65_535,
     )
-    arguments = ["--url", f"ws://127.0.0.1:{port}"]
+    arguments = ["--url", f"ws://127.0.0.1:{port}",
+                 "--timeout", str(_cron_cli_timeout(environ) * 1000)]
     token = clean(environ.get("OPENCLAW_GATEWAY_TOKEN"))
     if token:
         arguments.extend(("--token", token))
@@ -288,7 +303,7 @@ def _approve_current_device(
         check=True,
         capture_output=True,
         text=True,
-        timeout=CRON_CLI_TIMEOUT_SECONDS,
+        timeout=_cron_cli_timeout(environ),
         env=dict(environ),
     )
 
@@ -318,12 +333,12 @@ def _list_cron_jobs(
             check=False,
             capture_output=True,
             text=True,
-            timeout=CRON_CLI_TIMEOUT_SECONDS,
+            timeout=_cron_cli_timeout(environ),
             env=dict(environ),
         )
     except subprocess.TimeoutExpired as exc:
         raise ConfigurationError(
-            f"OpenClaw cron list timed out after {CRON_CLI_TIMEOUT_SECONDS} seconds"
+            f"OpenClaw cron list timed out after {_cron_cli_timeout(environ)} seconds"
         ) from exc
     except subprocess.SubprocessError as exc:
         raise ConfigurationError(
@@ -385,13 +400,13 @@ def _run_checked(
             check=True,
             capture_output=True,
             text=True,
-            timeout=CRON_CLI_TIMEOUT_SECONDS,
+            timeout=_cron_cli_timeout(environ),
             env=dict(environ),
         )
     except subprocess.TimeoutExpired as exc:
         raise ConfigurationError(
             f"OpenClaw cron {operation} timed out after "
-            f"{CRON_CLI_TIMEOUT_SECONDS} seconds"
+            f"{_cron_cli_timeout(environ)} seconds"
         ) from exc
     except subprocess.CalledProcessError as exc:
         raise ConfigurationError(
@@ -514,22 +529,40 @@ def schedule(
     *,
     runner: Callable[..., Any] = subprocess.run,
 ) -> ScheduleResult:
-    """Reconcile native cron jobs, then fire INIT hooks sequentially in group order."""
+    """Run both phases for legacy callers, even if reconciliation fails."""
     plan = build_schedule_plan(environ)
-    kept, removed, added = reconcile_cron_jobs(plan, environ, runner=runner)
+    try:
+        kept, removed, added = reconcile_cron_jobs(plan, environ, runner=runner)
+    except ConfigurationError as cron_error:
+        try:
+            dispatch_init_webhooks(environ, runner=runner)
+        except ConfigurationError as hook_error:
+            raise ConfigurationError(f"{cron_error}; {hook_error}") from cron_error
+        raise
+    initialized, outputs = dispatch_init_webhooks(environ, runner=runner)
+    return ScheduleResult(kept, removed, added, initialized, outputs)
+
+
+def dispatch_init_webhooks(
+    environ: Mapping[str, str],
+    *,
+    runner: Callable[..., Any] = subprocess.run,
+    report: Callable[[str], None] | None = None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Dispatch startup notifications in group order independently of cron."""
     initialized = []
     outputs = []
     errors = []
-    for configured in plan.webhooks:
-        if not configured.hook.init:
+    for hook in discover_webhooks(environ):
+        if not hook.init:
             continue
         try:
-            text = dispatch_webhook(configured.hook, environ, runner=runner)
-            initialized.append(configured.hook.key)
+            text = dispatch_webhook(hook, environ, runner=runner, report=report)
+            initialized.append(hook.key)
             if text:
                 outputs.append(text)
         except ConfigurationError as exc:
             errors.append(str(exc))
     if errors:
         raise ConfigurationError("; ".join(errors))
-    return ScheduleResult(kept, removed, added, tuple(initialized), tuple(outputs))
+    return tuple(initialized), tuple(outputs)

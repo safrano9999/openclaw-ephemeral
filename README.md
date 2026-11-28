@@ -28,6 +28,8 @@ openclaw-ephemeral.py configure
 openclaw-ephemeral.py run
 openclaw-ephemeral.py restart
 openclaw-ephemeral.py schedule
+openclaw-ephemeral.py cron
+openclaw-ephemeral.py init-webhooks
 openclaw-ephemeral.py webhook --webhook WEBHOOK_URL
 ```
 
@@ -39,6 +41,7 @@ openclaw-ephemeral.py webhook --webhook WEBHOOK_URL
 - `restart` configures OpenClaw and requests a gateway restart.
 - `schedule` reconciles the runtime-owned OpenClaw cron jobs and then runs the
   selected one-time init hooks.
+- `cron` reconciles recurring jobs. `init-webhooks` dispatches the selected startup hooks.
 - `webhook` posts to one configured HTTP URL; the cron command contains only its environment variable name.
 
 Every configuration rebuild scans available `openclaw.plugin.json` manifests
@@ -183,8 +186,8 @@ defaults so the batch includes it even when it is not the selected primary.
 These references contain no model-name seeds; `modelPolicy.allow: []` keeps
 model access unrestricted for every agent.
 
-The `openclaw-ephemeral-schedule.service` dispatches schedules and init hooks
-without forcing a catalog refresh. The former `ExecStartPre` refresh is commented
+The `openclaw-ephemeral-schedule.service` reconciles cron jobs. A separate
+`openclaw-ephemeral-init-webhooks.service` dispatches startup hooks after gateway readiness. The former `ExecStartPre` refresh is commented
 out: it was a workaround for an older OpenClaw bug. Normal catalog handling is
 owned by OpenClaw; provider discovery failures no longer block this service.
 
@@ -386,9 +389,12 @@ Each webhook/time has its own native OpenClaw command cron job, without an LLM
 turn. Secrets are read from the environment when the command runs, not stored
 in the cron payload. OpenClaw manages simultaneous scheduled jobs.
 
-After reconciling cron jobs, the final Ephemeral systemd service fires only
-`WEBHOOK_INIT=true` hooks, strictly in numeric group order, awaiting each response
-before the next. Other hooks still run if one fails; the service reports failure.
+After the gateway starts, the startup webhook service fires the `WEBHOOK_INIT=true`
+hooks in numeric group order, awaiting each response before the next. It continues
+with the remaining hooks after a failure and reports the error. The cron service
+runs independently. Restarting it reconciles schedules without dispatching startup
+notifications. `OPENCLAW_CRON_CLI_TIMEOUT_SECONDS` sets the timeout for each cron
+CLI call in seconds and defaults to 120.
 The former repository-wide Fullrun jobs are removed during reconciliation.
 Individual, unrelated cron jobs remain untouched.
 

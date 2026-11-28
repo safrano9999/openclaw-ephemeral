@@ -22,9 +22,12 @@ from .environment import (
     openclaw_command,
 )
 from .scheduling import (
+    build_schedule_plan,
     discover_webhooks,
+    dispatch_init_webhooks,
     dispatch_webhook,
     ephemeral_command,
+    reconcile_cron_jobs,
     schedule,
     scheduling_requested,
 )
@@ -48,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument(
         "mode",
-        choices=("configure", "run", "restart", "schedule", "webhook"),
+        choices=("configure", "run", "restart", "schedule", "cron", "init-webhooks", "webhook"),
         help=(
             "configure, run or restart the gateway, reconcile schedules, or "
             "call one configured webhook"
@@ -173,6 +176,14 @@ def main(
             return 0
         if args.webhook:
             raise ConfigurationError("--webhook is only valid in webhook mode")
+        if args.mode == "init-webhooks":
+            dispatch_init_webhooks(injected, runner=runner,
+                                   report=lambda message: print(message, file=stdout, flush=True))
+            return 0
+        if args.mode == "cron":
+            kept, removed, added = reconcile_cron_jobs(build_schedule_plan(injected), injected, runner=runner)
+            print(f"OpenClaw cron jobs reconciled: {kept} kept, {removed} removed, {added} added", file=stdout)
+            return 0
         if args.mode == "schedule":
             scheduled = schedule(injected, runner=runner)
             print("OpenClaw cron jobs reconciled: "

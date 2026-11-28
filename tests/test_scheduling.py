@@ -205,11 +205,27 @@ export async function approveDevicePairing(requestId, options) {
             )
         self.assertEqual(len(calls), 1)
 
-    def test_systemd_schedule_is_last_without_starting_optional_apps(self) -> None:
+    def test_configured_timeout_applies_to_cli_and_gateway(self) -> None:
+        calls = []
+        def runner(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 0, '{"jobs":[]}', "")
+        env = {**self.pairing_environment(), "OPENCLAW_CRON_CLI_TIMEOUT_SECONDS": "85"}
+        _list_cron_jobs(env, runner=runner)
+        argv, kwargs = calls[-1]
+        self.assertEqual(kwargs["timeout"], 85)
+        self.assertEqual(argv[argv.index("--timeout") + 1], "85000")
+
+    def test_init_webhooks_start_independently_after_optional_apps(self) -> None:
         unit = (
             ROOT
             / "image/runtime/etc/systemd/system/openclaw-ephemeral-schedule.service"
         ).read_text(encoding="utf-8")
+        self.assertIn("ExecStart=/usr/local/bin/openclaw-ephemeral.py cron\n", unit)
+        self.assertIn("Also=openclaw-ephemeral-init-webhooks.service", unit)
+        unit = (ROOT / "image/runtime/etc/systemd/system/openclaw-ephemeral-init-webhooks.service").read_text()
+        self.assertIn("ExecStart=/usr/local/bin/openclaw-ephemeral.py init-webhooks\n", unit)
+        self.assertNotIn("openclaw-ephemeral-schedule.service", unit)
         self.assertNotIn("Requires=openclaw.service", unit)
         self.assertIn("After=openclaw.service", unit)
         self.assertNotIn("Wants=", unit)
