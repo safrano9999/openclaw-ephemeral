@@ -256,15 +256,31 @@ No additional embedding init hook is needed in images containing this support.
 
 ### Gateway and channels
 
-`OPENCLAW_WEB_FETCH_ALLOWED_HOSTNAMES` accepts comma-separated exact trusted
-hostnames for `tools.web.fetch.ssrfPolicy.allowedHostnames`. For example,
-`host.containers.internal` permits web_fetch requests to that container host.
-Entries are normalized and deduplicated; URLs, ports, paths and wildcards are
-rejected. The exception covers all ports on each listed hostname. An unset or
-blank value leaves the policy absent and OpenClaw's default blocking intact.
-This does not change browser or MCP network policies and does not enable broad
-private-network access. Configure this environment variable rather than editing
-the generated JSON, which is rebuilt on startup.
+`OPENCLAW_ALLOWED_HOSTNAMES` is the shared list of trusted DNS names and IP
+addresses for OpenClaw network access: web_fetch, HTTP/SSE MCP, browser network
+checks, and provider/tool requests that use OpenClaw's shared SSRF guard. Entries
+are comma-separated, normalized, and deduplicated. URLs, ports, paths, and
+wildcards are rejected. Each entry permits private and link-local access on all
+ports of that exact hostname; it does not permit other redirect destinations.
+Public destinations remain available under their existing policies. Separate
+service blocklists and restrictive host policies still apply.
+
+For example, inject `OPENCLAW_ALLOWED_HOSTNAMES=host.containers.internal,169.254.1.2`
+for a deployment using that host alias. No deployment hostname or IP is built
+into the runtime. Browser and web_fetch configuration receive the same list.
+During `configure`, Ephemeral also installs a small compatibility adapter at the
+shared hostname/DNS/dispatcher checks so native MCP and other guarded transports
+honor it on OpenClaw 2026.11.10. The adapter reads the process environment and
+applies exceptions separately to each requested hostname, including redirects.
+An unsupported upstream guard layout stops configuration with an explicit error
+instead of silently ignoring the list. Restart the gateway after changing it.
+
+Unset or blank adds no exceptions; existing upstream and service-specific policies
+remain in effect. The former `OPENCLAW_WEB_FETCH_ALLOWED_HOSTNAMES` is accepted as
+a migration fallback only when the new variable is absent. An explicitly blank
+new variable takes precedence. Rename existing deployment assignments to the new
+name. This controls OpenClaw network checks, not firewall rules, DNS mappings,
+or independent programs launched through shell tools.
 
 Gateway and Telegram configuration use `OPENCLAW_GATEWAY_*` and
 `OPENCLAW_TELEGRAMTOKEN`. `OPENCLAW_CONTROL_UI_ALLOWED_ORIGINS` supplies the
@@ -360,7 +376,8 @@ Bearers are stored as environment placeholders such as
 `Bearer ${MCP_SERVER_BEARER_02}`, never as resolved tokens.
 Set the matching `MCP_SERVER_ALLOW_PRIVATE[_NN]` to `1` only for a trusted MCP
 endpoint on loopback, a private network, or a link-local host alias.
-Ephemeral preserves this per-server `allowPrivateNetwork` option for older
+Use the shared `OPENCLAW_ALLOWED_HOSTNAMES` list for current runtimes, including
+link-local endpoints. Ephemeral preserves this per-server `allowPrivateNetwork` option for older
 patched runtimes. Standard OpenClaw 2026.11.1 already trusts the exact origin
 of an explicitly configured MCP URL, including private addresses. It does not
 need the Deterministic patch, and `0` is not a private-network deny rule on

@@ -31,6 +31,7 @@ from .environment import (
 )
 from .filesystem import atomic_write_json
 from .gateway_lock import recover_gateway_lock
+from .network_policy import allowed_hostnames, prepare_network_policy
 from .injected_discovery import DISCOVERY_PLUGIN_ID, prepare_discovery_plugin
 from .plugins import (
     discover_openclaw_plugins,
@@ -732,24 +733,7 @@ def _trusted_container_tools(environ: Mapping[str, str]) -> dict[str, Any]:
             "applyPatch": {"workspaceOnly": False},
         },
     }
-    name = "OPENCLAW_WEB_FETCH_ALLOWED_HOSTNAMES"
-    hosts: list[str] = []
-    for entry in clean(environ.get(name)).split(","):
-        host = entry.strip().lower().removesuffix(".")
-        if not host:
-            continue
-        # Exact DNS names only: no URLs, ports or wildcard network access.
-        try:
-            host = host.encode("idna").decode("ascii")
-        except UnicodeError:
-            raise ConfigurationError(f"{name} requires exact hostnames") from None
-        if len(host) > 253 or any(
-            not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-            for label in host.split(".")
-        ):
-            raise ConfigurationError(f"{name} requires exact hostnames without URLs, ports or wildcards")
-        if host not in hosts:
-            hosts.append(host)
+    hosts = allowed_hostnames(environ)
     if hosts:
         tools["web"] = {"fetch": {"ssrfPolicy": {"allowedHostnames": hosts}}}
     return tools
@@ -946,6 +930,9 @@ def build_config(
         "plugins": _plugins_config(note_full_mode, environ, note_available=NOTE_MODEL in native_models),
         "tools": _trusted_container_tools(environ),
     }
+    hosts = allowed_hostnames(environ)
+    if hosts:
+        config["browser"]["ssrfPolicy"] = {"allowedHostnames": hosts}
     configured_mcp_servers = (
         tuple(mcp_servers)
         if mcp_servers is not None
@@ -991,6 +978,7 @@ def configure(
     """Discover providers, rebuild the config from scratch, and atomically write it."""
 
     injected = expand_api_key_aliases(config_writer_environment(os.environ if environ is None else environ))
+    prepare_network_policy(injected)
     recover_gateway_lock(injected, runner)
     destination = config_path(injected)
     restore_image_plugin_installs(injected, destination=destination)

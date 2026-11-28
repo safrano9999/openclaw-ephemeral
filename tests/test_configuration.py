@@ -80,7 +80,7 @@ class ConfigBuilderTests(unittest.TestCase):
             for entry in config["models"]["providers"].values():
                 self.assertEqual(entry["models"], [])
 
-    def test_web_fetch_host_exceptions_are_explicit_and_scoped(self) -> None:
+    def test_shared_host_exceptions_reach_web_fetch_and_browser(self) -> None:
         for value, expected in (
             ("", []),
             (" , ", []),
@@ -89,7 +89,7 @@ class ConfigBuilderTests(unittest.TestCase):
         ):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as raw:
                 config, _, _ = build_config(
-                    {"HOME": raw, "OPENCLAW_WEB_FETCH_ALLOWED_HOSTNAMES": value},
+                    {"HOME": raw, "OPENCLAW_ALLOWED_HOSTNAMES": value},
                     destination=Path(raw) / "openclaw.json",
                 )
                 if expected:
@@ -98,17 +98,20 @@ class ConfigBuilderTests(unittest.TestCase):
                     })
                 else:
                     self.assertNotIn("web", config["tools"])
-                self.assertNotIn("ssrfPolicy", config.get("browser", {}))
+                if expected:
+                    self.assertEqual(config["browser"]["ssrfPolicy"], {"allowedHostnames": expected})
+                else:
+                    self.assertNotIn("ssrfPolicy", config["browser"])
                 self.assertEqual(config["tools"]["exec"]["mode"], "full")
 
-    def test_web_fetch_host_exceptions_reject_ambiguous_targets(self) -> None:
+    def test_shared_host_exceptions_reject_ambiguous_targets(self) -> None:
         for value in ("*", "*.internal", "https://host.containers.internal:2009/",
                       "host.containers.internal:2009", "host/path", "a..internal",
                       "-host.internal", "host internal", "user@host"):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as raw:
                 with self.assertRaises(ConfigurationError):
                     build_config(
-                        {"HOME": raw, "OPENCLAW_WEB_FETCH_ALLOWED_HOSTNAMES": value},
+                        {"HOME": raw, "OPENCLAW_ALLOWED_HOSTNAMES": value},
                         destination=Path(raw) / "openclaw.json",
                     )
 
