@@ -30,6 +30,7 @@ from .environment import (
     without_secret_values,
 )
 from .filesystem import atomic_write_json
+from .gateway_lock import recover_gateway_lock
 from .injected_discovery import DISCOVERY_PLUGIN_ID, prepare_discovery_plugin
 from .plugins import (
     discover_openclaw_plugins,
@@ -990,6 +991,7 @@ def configure(
     """Discover providers, rebuild the config from scratch, and atomically write it."""
 
     injected = expand_api_key_aliases(config_writer_environment(os.environ if environ is None else environ))
+    recover_gateway_lock(injected, runner)
     destination = config_path(injected)
     restore_image_plugin_installs(injected, destination=destination)
     discovered_plugins, plugin_warnings = discover_openclaw_plugins(

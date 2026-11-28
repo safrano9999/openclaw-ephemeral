@@ -99,6 +99,26 @@ existing configuration with OpenClaw Doctor, verify the resulting automation
 jobs and then clear the legacy interval variables. Disabled intervals require
 no job provisioning.
 
+On Podman, `OPENCLAW_EPHEMERAL_RECOVER_LOCK` defaults to `1`. To enable
+supervisor-assisted recovery on a rootless Quadlet, install
+[`quadlet/gateway-owner.py`](quadlet/gateway-owner.py) as
+`~/.local/libexec/openclaw-gateway-owner` (executable) and install
+[`quadlet/gateway-owner.conf.example`](quadlet/gateway-owner.conf.example) as
+`~/.config/containers/systemd/<name>.container.d/gateway-owner.conf`. The
+example uses the service basename as the container name. Adjust the helper's
+container argument if the names differ. Use Podman's default unique hostname
+and a dedicated local state volume per instance. Reload the user systemd manager
+after installing the drop-in.
+
+At startup the host records the container ID, hostname, and PID namespace. On
+replacement it verifies Podman removed that exact container before issuing a
+read-only receipt. Before configuration, Ephemeral matches every reported Gateway
+lock holder to a receipt and confirms the fingerprint from the same inspection.
+A changed lock, an unknown owner, or an unsupported inspection response requires
+manual inspection. A lock left before the helper first recorded its owner also
+requires manual recovery. Set the variable to `0` to leave recovery to the
+operator. Without a supervisor mount, native OpenClaw lock handling applies.
+
 Existing state must complete OpenClaw's explicit Doctor migrations before
 startup. In particular, retired `exec-approvals.json` blocks approval commands
 until `openclaw doctor --fix` imports or reconciles it with SQLite. This runtime

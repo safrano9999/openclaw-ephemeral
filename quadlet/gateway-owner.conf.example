@@ -1,0 +1,7 @@
+# Apply to a .container unit whose ContainerName matches the service basename.
+[Container]
+Volume=%h/.local/state/openclaw-ephemeral/%N/stopped:/run/openclaw-ephemeral/stopped-owners:ro,Z
+
+[Service]
+ExecStartPre=%h/.local/libexec/openclaw-gateway-owner prepare %h/.local/state/openclaw-ephemeral/%N %N
+ExecStartPost=%h/.local/libexec/openclaw-gateway-owner record %h/.local/state/openclaw-ephemeral/%N %N
