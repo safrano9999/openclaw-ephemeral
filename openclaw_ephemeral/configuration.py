@@ -589,6 +589,13 @@ def _main_agent_config(
         account["agent"]: f"{account['heartbeat_minutes']}m"
         for account in telegram_accounts
     }
+    automation_heartbeats = boolean(environ, "OPENCLAW_HEARTBEAT_AUTOMATIONS", default=False)
+    if automation_heartbeats and any(value != "0m" for value in heartbeats.values()):
+        raise ConfigurationError(
+            "This OpenClaw runtime stores heartbeat intervals in automation jobs. "
+            "Migrate active schedules with OpenClaw Doctor before removing their legacy "
+            "OPENCLAW_TELEGRAM_HEARTBEAT_MINUTES values."
+        )
     for name in names:
         current_workspace = (
             workspace if name == "main" else workspace.parent / f"{workspace.name}-{name}"
@@ -604,13 +611,14 @@ def _main_agent_config(
             "name": name,
             "workspace": str(current_workspace),
             "agentDir": str(current_agent_dir),
-            "heartbeat": {
+            "tools": tools,
+        }
+        if not automation_heartbeats:
+            agents[name]["heartbeat"] = {
                 "every": heartbeats.get(name, "0m"),
                 "target": "last",
                 "directPolicy": "allow",
-            },
-            "tools": tools,
-        }
+            }
     default_agent = clean(environ.get("OPENCLAW_DEFAULT_AGENT")) or "main"
     if default_agent not in agents:
         raise ConfigurationError("OPENCLAW_DEFAULT_AGENT must name a configured agent")

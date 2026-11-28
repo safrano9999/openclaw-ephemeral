@@ -776,6 +776,20 @@ class ConfigBuilderTests(unittest.TestCase):
             )
         self.assertEqual(config["agents"]["entries"]["main"]["heartbeat"]["every"], "0m")
 
+    def test_automation_runtime_omits_disabled_legacy_heartbeats(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            env = {"HOME": raw, "OPENCLAW_HEARTBEAT_AUTOMATIONS": "1"}
+            config, _, _ = build_config(env, destination=Path(raw) / "openclaw.json")
+            self.assertNotIn("heartbeat", config["agents"]["entries"]["main"])
+
+    def test_automation_runtime_preserves_active_schedules_for_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            env = {"HOME": raw, "OPENCLAW_HEARTBEAT_AUTOMATIONS": "1",
+                   "OPENCLAW_TELEGRAMTOKEN": "example", "OPENCLAW_TELEGRAM_CHAT_ID": "100",
+                   "OPENCLAW_TELEGRAM_HEARTBEAT_MINUTES": "30"}
+            with self.assertRaisesRegex(ConfigurationError, "Migrate active schedules"):
+                build_config(env, destination=Path(raw) / "openclaw.json")
+
     def test_telegram_heartbeats_are_disabled_by_default(self) -> None:
         for value in (None, "", "0"):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as raw:

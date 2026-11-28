@@ -92,6 +92,13 @@ agent remains disabled when it has no configured Telegram account. This
 replaces the previous fixed six-hour interval; set `360` explicitly to retain
 that interval when regenerating an existing configuration.
 
+Images using OpenClaw's automation-based heartbeat schema set
+`OPENCLAW_HEARTBEAT_AUTOMATIONS=1`. The generator omits the retired per-agent
+heartbeat key. Operators with active legacy intervals should migrate their
+existing configuration with OpenClaw Doctor, verify the resulting automation
+jobs and then clear the legacy interval variables. Disabled intervals require
+no job provisioning.
+
 Existing state must complete OpenClaw's explicit Doctor migrations before
 startup. In particular, retired `exec-approvals.json` blocks approval commands
 until `openclaw doctor --fix` imports or reconciles it with SQLite. This runtime
