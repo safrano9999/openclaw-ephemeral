@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -110,7 +111,16 @@ def restore_image_plugin_installs(
                         ("plugins.installedIndex",),
                     ).fetchone() is not None
         if not initialized:
-            refresh_plugin_registry(environ, runner=runner)
+            state_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".plugin-bootstrap-", dir=state_root) as raw:
+                bootstrap_config = Path(raw) / "openclaw.json"
+                bootstrap_config.write_text("{}\n", encoding="utf-8")
+                refresh_plugin_registry({
+                    **environ,
+                    "OPENCLAW_STATE_DIR": str(state_root),
+                    "OPENCLAW_CONFIG_PATH": str(bootstrap_config),
+                    "OPENCLAW_CONFIG": str(bootstrap_config),
+                }, runner=runner)
         if not database_path.is_file():
             raise ConfigurationError("OpenClaw did not initialize its shared state database")
         with closing(sqlite3.connect(database_path.resolve().as_uri() + "?mode=rw", uri=True)) as database:
@@ -148,6 +158,8 @@ def restore_image_plugin_installs(
                         "UPDATE config_machine_state SET value_json = ? WHERE state_key = ?",
                         (json.dumps(ledger), "plugins.installedIndex"),
                     )
+    except ConfigurationError:
+        raise
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ConfigurationError("cannot reconcile image plugin install records") from exc
 
