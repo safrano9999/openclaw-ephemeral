@@ -6,7 +6,8 @@ import json
 import os
 import re
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+import subprocess
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,7 @@ from urllib.parse import urlsplit
 
 from .environment import ConfigurationError, clean, state_dir_path, workspace_path
 from .voice import voice_settings
+from .registry import refresh_plugin_registry
 
 
 MANIFEST_NAME = "openclaw.plugin.json"
@@ -73,12 +75,13 @@ def restore_image_plugin_installs(
     *,
     destination: Path,
     seed_path: Path = IMAGE_PLUGIN_INSTALLS,
+    runner: Callable[..., Any] = subprocess.run,
 ) -> None:
-    """Reconcile image plugin records after mounting an older persistent ledger."""
+    """Restore public image records into a fresh or existing native ledger."""
 
     state_root = state_dir_path(environ, destination)
     database_path = state_root / "state" / "openclaw.sqlite"
-    if not seed_path.is_file() or not database_path.is_file():
+    if not seed_path.is_file():
         return
     try:
         seed = json.loads(seed_path.read_text(encoding="utf-8"))
@@ -94,11 +97,27 @@ def restore_image_plugin_installs(
                 matching[plugin_id] = record
         if not matching:
             return
+        # Native initialization owns the schema and binds local credentials to
+        # this instance. Never copy a build-time database or credential store.
+        initialized = False
+        if database_path.is_file():
+            with closing(sqlite3.connect(database_path.resolve().as_uri() + "?mode=ro", uri=True)) as database:
+                if database.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'config_machine_state'"
+                ).fetchone():
+                    initialized = database.execute(
+                        "SELECT 1 FROM config_machine_state WHERE state_key = ?",
+                        ("plugins.installedIndex",),
+                    ).fetchone() is not None
+        if not initialized:
+            refresh_plugin_registry(environ, runner=runner)
+        if not database_path.is_file():
+            raise ConfigurationError("OpenClaw did not initialize its shared state database")
         with closing(sqlite3.connect(database_path.resolve().as_uri() + "?mode=rw", uri=True)) as database:
             if not database.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'config_machine_state'"
             ).fetchone():
-                return
+                raise ConfigurationError("OpenClaw did not initialize its plugin metadata table")
             with database:
                 database.execute("BEGIN IMMEDIATE")
                 row = database.execute(
@@ -106,7 +125,7 @@ def restore_image_plugin_installs(
                     ("plugins.installedIndex",),
                 ).fetchone()
                 if row is None:
-                    return
+                    raise ConfigurationError("OpenClaw did not initialize its plugin metadata record")
                 ledger = json.loads(row[0])
                 records = ledger["index"]["installRecords"]
                 changed = False

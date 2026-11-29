@@ -9,6 +9,7 @@ from pathlib import Path
 
 from openclaw_ephemeral.configuration import configure
 from openclaw_ephemeral.environment import ConfigurationError
+from openclaw_ephemeral.registry import refresh_plugin_registry
 from openclaw_ephemeral.plugins import (
     OpenClawPlugin,
     discover_openclaw_plugins,
@@ -18,6 +19,44 @@ from openclaw_ephemeral.plugins import (
 
 
 class ManagedPluginDiscoveryTests(unittest.TestCase):
+    def test_fresh_ledger_is_initialized_natively_before_restoring_records(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            state, source, package, seed, database_path = self.npm_fixture(root)
+            database_path.unlink()
+            calls = []
+
+            def initialize(command, **kwargs):
+                calls.append(command)
+                self.assertFalse(database_path.exists())
+                with sqlite3.connect(database_path) as database:
+                    database.execute("CREATE TABLE config_machine_state (state_key TEXT PRIMARY KEY, value_json TEXT)")
+                    database.execute("INSERT INTO config_machine_state VALUES (?, ?)", (
+                        "plugins.installedIndex", json.dumps({"revision": 1, "index": {"installRecords": {}}})))
+                (state / "client").mkdir()
+                (state / "client" / "credentials.sqlite").write_bytes(b"native-owned-credentials")
+
+            arguments = dict(destination=state / "openclaw.json", seed_path=seed, runner=initialize)
+            restore_image_plugin_installs({"OPENCLAW_STATE_DIR": str(state)}, **arguments)
+            restore_image_plugin_installs({"OPENCLAW_STATE_DIR": str(state)}, **arguments)
+            self.assertEqual(calls, [["openclaw", "plugins", "registry", "--refresh"]])
+            self.assertEqual((state / "client" / "credentials.sqlite").read_bytes(), b"native-owned-credentials")
+            with sqlite3.connect(database_path) as database:
+                ledger = json.loads(database.execute("SELECT value_json FROM config_machine_state").fetchone()[0])
+            self.assertEqual(ledger["index"]["installRecords"]["example"]["version"], "2")
+
+    def test_registry_failure_retains_reason_and_redacts_injected_secrets(self):
+        def fail(command, **kwargs):
+            raise subprocess.CalledProcessError(1, command, stderr=(
+                "Local credentials do not match the shared database; restore their matched backup. "
+                "key=fixture-key bearer=Bearer fixture-other token=fixture-token"))
+        with self.assertRaises(ConfigurationError) as caught:
+            refresh_plugin_registry({"OPENAI_V1_KEY": "fixture-key", "OPENCLAW_GATEWAY_TOKEN": "fixture-token"}, runner=fail)
+        message = str(caught.exception)
+        self.assertIn("restore their matched backup", message)
+        for secret in ("fixture-key", "fixture-token", "fixture-other"):
+            self.assertNotIn(secret, message)
+
     def npm_fixture(self, root: Path):
         state = root / "persistent"
         source = root / "image" / "npm"

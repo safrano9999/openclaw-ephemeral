@@ -66,6 +66,15 @@ configuration reconciles those records with an older persistent ledger when the
 installed package version matches the image. Installations at other paths,
 custom plugin records, and unrelated persistent state are preserved. This
 prevents an image upgrade from retaining obsolete Codex plugin metadata.
+For an empty volume, the native registry command initializes the database and
+client credential store before the public image records are restored. Codex
+keeps its native installation origin.
+
+Persist `state/` and `client/` together, alongside agent and workspace data.
+Do not persist `openclaw.json`: it is generated from ENV at every start.
+Images must not ship generated instance databases or client identities. Existing
+mismatched credentials are not deleted or rebound automatically; restore their
+matched data backup before starting the instance.
 
 Generated configurations use keyed `agents.entries`, an explicitly unrestricted
 `agents.defaults.modelPolicy.allow: []`, and `tools.exec.mode=full`. All generated

@@ -23,7 +23,6 @@ from .environment import (
     config_writer_environment,
     expand_api_key_aliases,
     integer,
-    openclaw_command,
     secret_ref,
     state_dir_path,
     workspace_path,
@@ -45,6 +44,7 @@ from .providers import (
     select_openai_v1_default,
 )
 from .scheduling import build_schedule_plan
+from .registry import refresh_plugin_registry
 
 
 DUMMY_MODEL = "dummy/dummy"
@@ -981,7 +981,7 @@ def configure(
     prepare_network_policy(injected)
     recover_gateway_lock(injected, runner)
     destination = config_path(injected)
-    restore_image_plugin_installs(injected, destination=destination)
+    restore_image_plugin_installs(injected, destination=destination, runner=runner)
     discovered_plugins, plugin_warnings = discover_openclaw_plugins(
         injected,
         destination=destination,
@@ -1047,18 +1047,7 @@ def configure(
         raise RuntimeError("Refusing to persist a resolved secret value")
     atomic_write_json(destination, config)
     if registered_plugins:
-        try:
-            runner(
-                [*openclaw_command(injected), "plugins", "registry", "--refresh"],
-                check=True,
-                capture_output=True,
-                text=True,
-                env=dict(injected),
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ConfigurationError(
-                f"cannot refresh the OpenClaw plugin registry: {exc}"
-            ) from exc
+        refresh_plugin_registry(injected, runner=runner)
         config = json.loads(destination.read_text(encoding="utf-8"))
         _apply_mcp_agent_tools(config, mcp_servers)
         atomic_write_json(destination, config)
