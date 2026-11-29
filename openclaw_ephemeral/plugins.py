@@ -118,7 +118,10 @@ def restore_image_plugin_installs(
                 # A native linked install initializes public metadata before a
                 # registry refresh can validate the existing managed packages.
                 # It neither downloads nor copies the image's installed code.
-                first = next((record for record in matching.values() if record.get("source") != "npm"),
+                # Prefer a managed npm package: its conventional extensions/id
+                # target is absent, so the linked install cannot collide with
+                # an image-owned extension already installed at that target.
+                first = next((record for record in matching.values() if record.get("source") == "npm"),
                              next(iter(matching.values())))
                 run_plugin_command({
                     **environ,
