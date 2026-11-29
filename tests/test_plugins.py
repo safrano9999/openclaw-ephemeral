@@ -29,8 +29,7 @@ class ManagedPluginDiscoveryTests(unittest.TestCase):
             def initialize(command, **kwargs):
                 calls.append(command)
                 self.assertFalse(database_path.exists())
-                bootstrap = json.loads(Path(kwargs["env"]["OPENCLAW_CONFIG_PATH"]).read_text())
-                self.assertEqual(bootstrap["plugins"]["load"]["paths"], [str(package)])
+                self.assertEqual(json.loads(Path(kwargs["env"]["OPENCLAW_CONFIG_PATH"]).read_text()), {})
                 self.assertEqual(kwargs["env"]["OPENCLAW_STATE_DIR"], str(state))
                 with sqlite3.connect(database_path) as database:
                     database.execute("CREATE TABLE config_machine_state (state_key TEXT PRIMARY KEY, value_json TEXT)")
@@ -42,7 +41,7 @@ class ManagedPluginDiscoveryTests(unittest.TestCase):
             arguments = dict(destination=state / "openclaw.json", seed_path=seed, runner=initialize)
             restore_image_plugin_installs({"OPENCLAW_STATE_DIR": str(state)}, **arguments)
             restore_image_plugin_installs({"OPENCLAW_STATE_DIR": str(state)}, **arguments)
-            self.assertEqual(calls, [["openclaw", "plugins", "registry", "--refresh"]])
+            self.assertEqual(calls, [["openclaw", "plugins", "install", "--link", "--force", "--accept-capabilities", str(package)]])
             self.assertEqual((state / "client" / "credentials.sqlite").read_bytes(), b"native-owned-credentials")
             with sqlite3.connect(database_path) as database:
                 ledger = json.loads(database.execute("SELECT value_json FROM config_machine_state").fetchone()[0])

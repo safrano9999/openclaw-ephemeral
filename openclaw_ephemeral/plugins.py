@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from .environment import ConfigurationError, clean, state_dir_path, workspace_path
 from .voice import voice_settings
-from .registry import refresh_plugin_registry
+from .registry import run_plugin_command
 
 
 MANIFEST_NAME = "openclaw.plugin.json"
@@ -114,19 +114,18 @@ def restore_image_plugin_installs(
             state_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".plugin-bootstrap-", dir=state_root) as raw:
                 bootstrap_config = Path(raw) / "openclaw.json"
-                # During first initialization there is no npm install ledger
-                # yet. Expose the verified image packages for this one refresh;
-                # the final generated config restores their native origins.
-                bootstrap_config.write_text(json.dumps({"plugins": {
-                    "load": {"paths": [record["installPath"] for record in matching.values()]},
-                    "entries": {plugin_id: {"enabled": True} for plugin_id in matching},
-                }}) + "\n", encoding="utf-8")
-                refresh_plugin_registry({
+                bootstrap_config.write_text("{}\n", encoding="utf-8")
+                # A native linked install initializes public metadata before a
+                # registry refresh can validate the existing managed packages.
+                # It neither downloads nor copies the image's installed code.
+                first = next((record for record in matching.values() if record.get("source") != "npm"),
+                             next(iter(matching.values())))
+                run_plugin_command({
                     **environ,
                     "OPENCLAW_STATE_DIR": str(state_root),
                     "OPENCLAW_CONFIG_PATH": str(bootstrap_config),
                     "OPENCLAW_CONFIG": str(bootstrap_config),
-                }, runner=runner)
+                }, ["install", "--link", "--force", "--accept-capabilities", first["installPath"]], runner=runner)
         if not database_path.is_file():
             raise ConfigurationError("OpenClaw did not initialize its shared state database")
         with closing(sqlite3.connect(database_path.resolve().as_uri() + "?mode=rw", uri=True)) as database:

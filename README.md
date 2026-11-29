@@ -66,8 +66,9 @@ configuration reconciles those records with an older persistent ledger when the
 installed package version matches the image. Installations at other paths,
 custom plugin records, and unrelated persistent state are preserved. This
 prevents an image upgrade from retaining obsolete Codex plugin metadata.
-For an empty volume, the native registry command initializes the database and
-client credential store before the public image records are restored. Codex
+For an empty volume, a native linked install of an existing image plugin initializes
+the database and client credential store before public image records are restored.
+This bootstrap does not download or copy plugin code. Codex
 keeps its native installation origin.
 
 Persist `state/` and `client/` together, alongside agent and workspace data.
