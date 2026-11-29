@@ -114,7 +114,13 @@ def restore_image_plugin_installs(
             state_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".plugin-bootstrap-", dir=state_root) as raw:
                 bootstrap_config = Path(raw) / "openclaw.json"
-                bootstrap_config.write_text("{}\n", encoding="utf-8")
+                # During first initialization there is no npm install ledger
+                # yet. Expose the verified image packages for this one refresh;
+                # the final generated config restores their native origins.
+                bootstrap_config.write_text(json.dumps({"plugins": {
+                    "load": {"paths": [record["installPath"] for record in matching.values()]},
+                    "entries": {plugin_id: {"enabled": True} for plugin_id in matching},
+                }}) + "\n", encoding="utf-8")
                 refresh_plugin_registry({
                     **environ,
                     "OPENCLAW_STATE_DIR": str(state_root),

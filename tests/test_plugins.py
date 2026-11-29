@@ -29,7 +29,8 @@ class ManagedPluginDiscoveryTests(unittest.TestCase):
             def initialize(command, **kwargs):
                 calls.append(command)
                 self.assertFalse(database_path.exists())
-                self.assertEqual(json.loads(Path(kwargs["env"]["OPENCLAW_CONFIG_PATH"]).read_text()), {})
+                bootstrap = json.loads(Path(kwargs["env"]["OPENCLAW_CONFIG_PATH"]).read_text())
+                self.assertEqual(bootstrap["plugins"]["load"]["paths"], [str(package)])
                 self.assertEqual(kwargs["env"]["OPENCLAW_STATE_DIR"], str(state))
                 with sqlite3.connect(database_path) as database:
                     database.execute("CREATE TABLE config_machine_state (state_key TEXT PRIMARY KEY, value_json TEXT)")
