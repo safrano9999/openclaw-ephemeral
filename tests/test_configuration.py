@@ -847,6 +847,19 @@ class ConfigBuilderTests(unittest.TestCase):
                         destination=Path(raw) / "openclaw.json",
                     )
 
+    def test_gateway_reload_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / "openclaw.json"
+            for value, expected in ((None, "off"), ("", "off"), ("off", "off"), ("hybrid", "hybrid")):
+                with self.subTest(value=value):
+                    env = {"HOME": raw}
+                    if value is not None:
+                        env["OPENCLAW_GATEWAY_RELOAD_MODE"] = value
+                    config, _, _ = build_config(env, destination=destination)
+                    self.assertEqual(config["gateway"]["reload"], {"mode": expected})
+            with self.assertRaisesRegex(ConfigurationError, "OPENCLAW_GATEWAY_RELOAD_MODE"):
+                build_config({"HOME": raw, "OPENCLAW_GATEWAY_RELOAD_MODE": "restart"}, destination=destination)
+
     def test_gateway_uses_example_origin_preset(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             config, _, _ = build_config(

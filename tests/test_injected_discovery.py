@@ -128,6 +128,7 @@ class InjectedDiscoveryTests(unittest.TestCase):
             (root / "providers.json").write_text("[]")
             (root / "test.mjs").write_text(r'''
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { createPlugin } from "./index.mjs";
 const specs = [
   {id:"alpha",label:"Alpha",baseUrl:"https://a.example/v1",keyEnv:"KEY_A",headersEnv:"HEAD_A",timeoutMs:35000},
@@ -194,6 +195,11 @@ assert.equal(calls.length,3);
 await registered[0].catalog.run({resolveProviderApiKey: () => ({apiKey:"another-account"})});
 assert.equal(calls.length,4);
 delete globalThis[Symbol.for("openclaw-ephemeral.catalog-publication")];
+specs[0].catalogMetadataPath = new URL("./metadata.json", import.meta.url);
+writeFileSync(specs[0].catalogMetadataPath, JSON.stringify({provider:"alpha",baseUrl:specs[0].baseUrl,
+  models:{"alpha-live":{contextWindow:8192,compat:{supportsTools:false},id:"wrong"},"removed":{}}}));
+const refreshed = await registered[0].catalog.run(ctx);
+assert.deepEqual(refreshed.provider.models, [{id:"alpha-live",contextWindow:8192,compat:{supportsTools:false}}]);
 assert.deepEqual((await registered[0].staticCatalog.run()).provider.models,[]);
 process.env.HEAD_B = '{"authorization":"wrong"}';
 await assert.rejects(registered[1].catalog.run(ctx),/Invalid injected discovery header/);

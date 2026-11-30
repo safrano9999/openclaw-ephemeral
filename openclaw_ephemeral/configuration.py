@@ -450,8 +450,12 @@ def _gateway_config(
         ):
             if origin not in origins:
                 origins.append(origin)
+    reload_mode = clean(environ.get("OPENCLAW_GATEWAY_RELOAD_MODE")) or "off"
+    if reload_mode not in {"off", "hybrid"}:
+        raise ConfigurationError("OPENCLAW_GATEWAY_RELOAD_MODE must be off or hybrid")
     gateway: dict[str, Any] = {
         "mode": "local",
+        "reload": {"mode": reload_mode},
         "bind": "lan",
         "port": port,
         "controlUi": {

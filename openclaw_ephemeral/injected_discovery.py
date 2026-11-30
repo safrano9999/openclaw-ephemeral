@@ -53,6 +53,32 @@ function catalogErrorDetails(error) {
     .replace(/([?&](?:api[_-]?key|key|token|access_token|secret)=)[^&#\s]+/gi, "$1[REDACTED]");
 }
 
+// The provider controls membership and authentication. Importers may supply
+// additional capabilities for IDs the provider actually returned.
+function applyCatalogMetadata(result, spec) {
+  if (!spec.catalogMetadataPath || !result?.provider?.models?.length) return result;
+  let metadata;
+  try {
+    metadata = JSON.parse(readFileSync(spec.catalogMetadataPath, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return result;
+    throw error;
+  }
+  if (metadata.provider !== spec.id || metadata.baseUrl !== spec.baseUrl) return result;
+  const models = result.provider.models.map(model => {
+    if (!Object.hasOwn(metadata.models, model.id)) return model;
+    const fields = metadata.models[model.id];
+    const updated = { ...model };
+    for (const key of ["contextWindow", "maxTokens", "input", "reasoning"]) {
+      if (Object.hasOwn(fields, key)) updated[key] = fields[key];
+    }
+    if (typeof fields.compat?.supportsTools === "boolean")
+      updated.compat = { ...model.compat, supportsTools: fields.compat.supportsTools };
+    return updated;
+  });
+  return { ...result, provider: { ...result.provider, models } };
+}
+
 export function createPlugin(specs, buildCatalog = buildOpenAICompatibleLiveProviderCatalog,
                              fetchGuard = fetchWithSsrFGuard) {
   return {
@@ -87,21 +113,24 @@ export function createPlugin(specs, buildCatalog = buildOpenAICompatibleLiveProv
               if (ctx.providerIds && !ctx.providerIds.includes(spec.id)) return null;
               const auth = ctx.resolveProviderApiKey(spec.id);
               if (!auth.apiKey) return null;
-              const acquire = () => buildCatalog({
-                ...auth,
-                providerId: spec.id,
-                providerConfig: buildProvider(),
-                discoveryMode: "strict",
-                fetchGuard: args => fetchGuard({ ...args, policy: {
-                  ...args.policy, allowPrivateNetwork: true,
-                  hostnameAllowlist: [new URL(spec.baseUrl).hostname],
-                }}),
-                modelDiscovery: {
-                  endpointPath: "models",
-                  timeoutMs: spec.timeoutMs,
-                  buildRequestHeaders: auth => discoveryHeaders(spec.headersEnv, auth),
-                },
-              });
+              const acquire = async () => {
+                const result = await buildCatalog({
+                  ...auth,
+                  providerId: spec.id,
+                  providerConfig: buildProvider(),
+                  discoveryMode: "strict",
+                  fetchGuard: args => fetchGuard({ ...args, policy: {
+                    ...args.policy, allowPrivateNetwork: true,
+                    hostnameAllowlist: [new URL(spec.baseUrl).hostname],
+                  }}),
+                  modelDiscovery: {
+                    endpointPath: "models",
+                    timeoutMs: spec.timeoutMs,
+                    buildRequestHeaders: auth => discoveryHeaders(spec.headersEnv, auth),
+                  },
+                });
+                return applyCatalogMetadata(result, spec);
+              };
               const cache = globalThis[BATCH_CACHE];
               if (!cache) return acquire();
               const key = JSON.stringify([spec.id, spec.baseUrl, auth.apiKey,
@@ -142,6 +171,7 @@ def prepare_discovery_plugin(
         "keyEnv": provider.key_env,
         "headersEnv": provider.discovery_headers_env,
         "timeoutMs": timeout_ms,
+        "catalogMetadataPath": str(root.parent.parent / "model-catalog-metadata" / (provider.provider_id + ".json")),
     } for provider in selected]
     manifest = {
         "id": DISCOVERY_PLUGIN_ID,

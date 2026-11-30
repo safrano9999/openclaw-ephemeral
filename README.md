@@ -161,6 +161,12 @@ later phases and gateway execution.
 
 ## Environment contract
 
+`OPENCLAW_GATEWAY_RELOAD_MODE` sets the Gateway's `gateway.reload.mode`.
+The default is `off`. Set `hybrid` to enable OpenClaw's automatic configuration reload.
+Explicit model discovery works in both modes. An importer can write provider-specific
+capabilities to the generated descriptor's `catalogMetadataPath`. The plugin applies
+them only to models returned by authenticated discovery at the matching endpoint.
+
 Recognized model variables include:
 
 ```text
